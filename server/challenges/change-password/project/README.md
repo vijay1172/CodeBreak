@@ -6,10 +6,13 @@ Two demo users can sign in to an account settings app. The app should let a user
 
 ## How to reproduce
 
-1. Select `user@mail.com` in the preview. Under **Test sign-in**, enter `Current!123` to confirm that sign-in works.
-2. Under **Request a code**, enter the starting password and enter `New!Pass123` in both new-password fields. Click **Request code** and copy the code from the status message.
-3. Enter that code under **Verify the code**. Then enter the same new password under **Save your password** and click **Save password**. Complete both actions within 15 seconds of requesting the code. The app should save it, but reports that password change is unavailable.
-4. Request another code with `weakpass` in both new-password fields. The app issues a code even though the password should be rejected.
+Use `user@mail.com` with the starting password `Current!123`. The second demo account is `sam@example.com` with `Current!456`.
+
+1. Open **Sign in** and confirm the starting credentials work. Return to **Account settings**.
+2. Enter the email and current password, then enter `New!Pass123` in both new password fields. Click **Request code**.
+3. Open **Network Inspector**, select `POST /change-password/initiate`, and copy `verificationCode` from the response. Return to the preview and click **Verify code** within 15 seconds of requesting it. The app should change the password automatically, but reports that password change is unavailable.
+4. Open **Sign in** to check the result. The old password still works and the new one fails.
+5. Back in **Account settings**, request a code with `weakpass` in both new password fields. The app advances to verification even though it should reject the password.
 
 ## Expected behavior
 

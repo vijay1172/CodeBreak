@@ -1,82 +1,172 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 
-const accounts = [
-  { email: 'user@mail.com', password: 'Current!123' },
-  { email: 'sam@example.com', password: 'Current!456' },
-];
+async function post(path, body) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Something went wrong. Try again.');
+  return data;
+}
 
-function App() {
-  const [email, setEmail] = useState(accounts[0].email);
-  const [result, setResult] = useState('');
-  const [grant, setGrant] = useState('');
+function AccountField() {
+  return <label>Email address<input type="email" name="email" autoComplete="username" required /></label>;
+}
+
+function PasswordField({ label, name, autoComplete }) {
+  return <label>{label}<input type="password" name={name} autoComplete={autoComplete} required /></label>;
+}
+
+function ChangePassword() {
+  const [pending, setPending] = useState(null);
+  const [outcome, setOutcome] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const codeInput = useRef(null);
+  const outcomeHeading = useRef(null);
 
-  async function send(event, path) {
+  useEffect(() => {
+    if (pending) codeInput.current?.focus();
+    if (outcome) outcomeHeading.current?.focus();
+  }, [pending, outcome]);
+
+  async function requestCode(event) {
     event.preventDefault();
-    const body = { email, ...Object.fromEntries(new FormData(event.currentTarget)) };
-    if (path.endsWith('/update')) body.verificationGrant = grant;
-    if (path.endsWith('/initiate')) setGrant('');
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
     setBusy(true);
+    setError('');
     try {
-      const response = await fetch(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = await response.json();
-      setError(!response.ok);
-      setResult(data.message || data.success || data.error);
-      if (response.ok && data.verificationGrant) setGrant(data.verificationGrant);
-      if (response.ok && path.endsWith('/update')) setGrant('');
-    } catch {
-      setError(true);
-      setResult('Could not reach the preview API.');
+      await post('/change-password/initiate', fields);
+      setPending({ email: fields.email, newPassword: fields.newPassword });
+    } catch (error) {
+      setError(error.message);
     } finally {
       setBusy(false);
     }
   }
 
-  return <main>
-    <header><h1>Account settings</h1><p>Change the password on a practice account, then try signing in again.</p></header>
-    <label>Demo account
-      <select disabled={busy} value={email} onChange={event => {
-        setEmail(event.target.value);
-        setGrant('');
-        setResult('');
-      }}>
-        {accounts.map(account => <option key={account.email}>{account.email}</option>)}
-      </select>
-    </label>
-    <p>Starting password <code>{accounts.find(account => account.email === email).password}</code></p>
-    <p className={error ? 'result error' : 'result'} role="status">{result || 'Responses appear here.'}</p>
-    <div className="forms" key={email}>
-      <form onSubmit={event => send(event, '/change-password/initiate')}>
-        <h2>1. Request a code</h2>
-        <label>Current password<input type="password" name="currentPassword" autoComplete="current-password" required /></label>
-        <label>New password<input type="password" name="newPassword" autoComplete="new-password" required /></label>
-        <label>Confirm new password<input type="password" name="confirmPassword" autoComplete="new-password" required /></label>
-        <button disabled={busy}>Request code</button>
-      </form>
-      <form onSubmit={event => send(event, '/change-password/verify')}>
-        <h2>2. Verify the code</h2>
-        <label>Verification code<input name="verificationCode" inputMode="numeric" autoComplete="one-time-code" required /></label>
-        <button disabled={busy}>Verify code</button>
-      </form>
-      <form onSubmit={event => send(event, '/change-password/update')}>
-        <h2>3. Save your password</h2>
-        <label>New password<input type="password" name="newPassword" autoComplete="new-password" required /></label>
-        <button disabled={busy}>Save password</button>
-      </form>
-      <form onSubmit={event => send(event, '/login')}>
-        <h2>Test sign-in</h2>
-        <label>Password<input type="password" name="password" autoComplete="current-password" required /></label>
-        <button disabled={busy}>Sign in</button>
-      </form>
-    </div>
-  </main>;
+  async function verifyCode(event) {
+    event.preventDefault();
+    const verificationCode = new FormData(event.currentTarget).get('verificationCode');
+    const { email, newPassword } = pending;
+    setBusy(true);
+    setError('');
+    try {
+      const { verificationGrant } = await post('/change-password/verify', { email, verificationCode });
+      try {
+        await post('/change-password/update', { email, newPassword, verificationGrant });
+        setOutcome({ success: true });
+      } catch (error) {
+        setOutcome({ success: false, message: error.message });
+      } finally {
+        setPending(null);
+      }
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startOver() {
+    setPending(null);
+    setOutcome(null);
+    setError('');
+  }
+
+  if (outcome) return <section aria-labelledby="change-result">
+    <h1 id="change-result" ref={outcomeHeading} tabIndex={-1}>
+      {outcome.success ? 'Password changed' : 'Couldn’t change your password'}
+    </h1>
+    <p className={outcome.success ? 'subtitle' : 'error'}>
+      {outcome.success ? 'You can now sign in with your new password.' : outcome.message}
+    </p>
+    {outcome.success
+      ? <a className="primary" href="/sign-in">Go to sign in</a>
+      : <button className="primary" onClick={startOver}>Start over</button>}
+  </section>;
+
+  if (pending) return <section aria-labelledby="verify-title">
+    <h1 id="verify-title">Verify your code</h1>
+    <p className="subtitle">Enter the four-digit code to confirm your password change.</p>
+    <form onSubmit={verifyCode}>
+      <label>Verification code
+        <input className="code-input" ref={codeInput} name="verificationCode" inputMode="numeric"
+          autoComplete="one-time-code" pattern="[0-9]{4}" maxLength={4} required />
+      </label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="primary" disabled={busy}>{busy ? 'Verifying…' : 'Verify code'}</button>
+      <button className="secondary" type="button" onClick={startOver} disabled={busy}>Start over</button>
+    </form>
+  </section>;
+
+  return <section aria-labelledby="change-title">
+    <h1 id="change-title">Change your password</h1>
+    <form onSubmit={requestCode}>
+      <AccountField />
+      <PasswordField label="Current password" name="currentPassword" autoComplete="current-password" />
+      <PasswordField label="New password" name="newPassword" autoComplete="new-password" />
+      <PasswordField label="Confirm new password" name="confirmPassword" autoComplete="new-password" />
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="primary" disabled={busy}>{busy ? 'Requesting…' : 'Request code'}</button>
+    </form>
+  </section>;
+}
+
+function SignIn() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [signedIn, setSignedIn] = useState(false);
+  const successHeading = useRef(null);
+
+  useEffect(() => {
+    if (signedIn) successHeading.current?.focus();
+  }, [signedIn]);
+
+  async function signIn(event) {
+    event.preventDefault();
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    setError('');
+    try {
+      await post('/login', fields);
+      setSignedIn(true);
+    } catch (error) {
+      setError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (signedIn) return <section aria-labelledby="signed-in-title">
+    <h1 id="signed-in-title" ref={successHeading} tabIndex={-1}>You’re signed in</h1>
+    <a className="primary" href="/">Account settings</a>
+  </section>;
+
+  return <section aria-labelledby="sign-in-title">
+    <h1 id="sign-in-title">Sign in</h1>
+    <form onSubmit={signIn}>
+      <AccountField />
+      <PasswordField label="Password" name="password" autoComplete="current-password" />
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+    </form>
+  </section>;
+}
+
+function App() {
+  const signIn = location.pathname.replace(/\/$/, '') === '/sign-in';
+  return <>
+    <header className="topbar">
+      <a className="brand" href="/">Account settings</a>
+      {!signIn && <a href="/sign-in">Sign in</a>}
+    </header>
+    <main>{signIn ? <SignIn /> : <ChangePassword />}</main>
+  </>;
 }
 
 createRoot(document.getElementById('root')).render(<App />);

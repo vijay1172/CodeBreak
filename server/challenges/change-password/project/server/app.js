@@ -49,7 +49,9 @@ export function createApp({ User, now = Date.now }) {
     return res.json({ success: 'Login Successful' });
   });
   app.use('/change-password', changePasswordRouter({ User, now }));
-  app.use(express.static(fileURLToPath(new URL('../dist/', import.meta.url))));
+  const dist = fileURLToPath(new URL('../dist/', import.meta.url));
+  app.use(express.static(dist));
+  app.get('/sign-in', (_req, res) => res.sendFile('index.html', { root: dist }));
   app.use((error, _req, res, _next) => {
     if (error.status === 400) return res.status(400).json({ error: 'Invalid request' });
     if (error.status === 413) return res.status(413).json({ error: 'Request too large' });
