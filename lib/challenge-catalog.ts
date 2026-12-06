@@ -14,6 +14,22 @@ export type CatalogEntry = {
 
 export const challengeCatalog: CatalogEntry[] = [
   {
+    id: "change-password",
+    title: "Change Password",
+    category: "Credential change workflow",
+    shortTag: "password changes",
+    difficulty: "intermediate",
+    symptom: "Account settings accepts weak passwords and users cannot finish changing their password after entering a valid code.",
+    criteria: [
+      "rejects invalid users, current passwords, and confirmation",
+      "rejects passwords that miss any strength requirement",
+      "issues and verifies a four-digit code while rejecting an incorrect code",
+      "rejects verification and password updates after the original deadline",
+      "updates credentials once and preserves the login contract",
+      "locks only the affected account after three wrong codes and unlocks after 60 seconds",
+    ],
+  },
+  {
     id: "the-missing-name",
     title: "The Missing Name",
     category: "API contract bug",

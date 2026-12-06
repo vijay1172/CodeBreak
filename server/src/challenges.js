@@ -61,6 +61,36 @@ function defineChallenge({
 }
 
 const challengeDefinitions = {
+  "change-password": {
+    ...defineChallenge({
+      id: "change-password",
+      title: "Change Password",
+      category: "Credential change workflow",
+      difficulty: "intermediate",
+      problemStatement: "Account settings accepts weak passwords and users cannot finish changing their password after entering a valid code.",
+      testFile: "password-change.test.js",
+      criteria: [
+        { id: "scenario-1", title: "rejects invalid users, current passwords, and confirmation" },
+        { id: "scenario-2", title: "rejects passwords that miss any strength requirement" },
+        { id: "scenario-3", title: "issues and verifies a four-digit code while rejecting an incorrect code" },
+        { id: "scenario-4", title: "rejects verification and password updates after the original deadline" },
+        { id: "scenario-5", title: "updates credentials once and preserves the login contract" },
+        { id: "scenario-6", title: "locks only the affected account after three wrong codes and unlocks after 60 seconds" },
+      ],
+      hints: {
+        tier1: "Check the status after each request in the password change sequence.",
+        tier2: "Compare the deadline and attempt count across repeated requests for the same account.",
+        tier3: "Use the verification grant to bind the final write to the same account and pending password.",
+      },
+      debrief: {
+        rootCause: "The password strength, expiry and lock rules were incomplete, and the final update always rejected the request.",
+        realWorldContext: "Credential changes must survive retries without accepting stale verification or changing another account.",
+        patternToWatch: "Make the final credential write and consumption of its authorization a single database update.",
+      },
+    }),
+    discoverEditablePaths: true,
+    requiresMongo: true,
+  },
   "the-missing-name": defineChallenge({
     id: "the-missing-name",
     title: "The Missing Name",
@@ -274,7 +304,7 @@ async function walk(directory, root = directory) {
 }
 
 export function listChallenges() {
-  const preferred = ["the-missing-name", "the-ghost-update", ...nextTenIds];
+  const preferred = ["change-password", "the-missing-name", "the-ghost-update", ...nextTenIds];
   const ordered = [...preferred.map(id => challengeDefinitions[id]), ...Object.values(challengeDefinitions).filter(item => !preferred.includes(item.id))];
   return ordered.map(({ id, title, category, difficulty, stack }) => ({
     id,

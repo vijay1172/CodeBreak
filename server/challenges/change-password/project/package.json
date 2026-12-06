@@ -1,0 +1,27 @@
+{
+  "name": "brokenrepo-change-password",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20.19.0" },
+  "scripts": {
+    "start:challenge": "npm run build:client && BROKENREPO_SANDBOX=1 node server/server.js",
+    "build:client": "vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "bcryptjs": "3.0.3",
+    "express": "5.1.0",
+    "mongoose": "8.24.4",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "mongodb-memory-server": "11.2.0",
+    "supertest": "7.1.4",
+    "vite": "7.1.5",
+    "vitest": "3.2.4"
+  },
+  "config": { "mongodbMemoryServer": { "version": "8.2.6" } }
+}

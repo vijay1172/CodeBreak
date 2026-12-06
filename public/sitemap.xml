@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://brokenrepo.tech/</loc><lastmod>2026-10-15</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>
   <url><loc>https://brokenrepo.tech/challenges</loc><lastmod>2026-09-20</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>
+  <url><loc>https://brokenrepo.tech/challenges/change-password</loc></url>
   <url><loc>https://brokenrepo.tech/challenges/the-missing-name</loc><lastmod>2026-10-15</lastmod></url>
   <url><loc>https://brokenrepo.tech/challenges/the-ghost-update</loc><lastmod>2026-10-15</lastmod></url>
   <url><loc>https://brokenrepo.tech/challenges/the-silent-field</loc><lastmod>2026-10-15</lastmod></url>

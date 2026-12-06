@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import { getChallenge, listChallenges, publicChallenge } from "../src/challenges.js";
 
 const expectedIds = [
+  "change-password",
   "the-missing-name",
   "the-ghost-update",
   "the-travelling-form",
@@ -46,14 +47,14 @@ const expectedIds = [
   "the-vanishing-credit",
 ];
 
-test("publishes all forty challenges in curriculum order", () => {
+test("publishes all 41 challenges in curriculum order", () => {
   assert.deepEqual(listChallenges().map((challenge) => challenge.id), expectedIds);
 });
 
 test("new curriculum has distinct mechanisms, full projects, and two executable solution fixtures", async () => {
   const fixtures = JSON.parse(await fs.readFile(new URL('../verification/wave-two/fixtures.json', import.meta.url), 'utf8'));
   assert.equal(fixtures.length, 7);
-  const legacyIds = [...expectedIds.slice(0, 2), ...expectedIds.slice(12, 18)];
+  const legacyIds = [...expectedIds.slice(1, 3), ...expectedIds.slice(13, 19)];
   const categories = new Set(listChallenges().filter(item => legacyIds.includes(item.id)).map(item => item.category));
   for (const fixture of fixtures) {
     const challenge = await getChallenge(fixture.id);
@@ -142,7 +143,16 @@ test("each challenge exposes a realistic project without hidden tests", async ()
     const challenge = await getChallenge(id);
     const visible = publicChallenge(challenge);
     assert.doesNotMatch(challenge.validationCommand, /\bexit\b/, "validation must not terminate Daytona's managed shell");
-    assert.ok(visible.files.length >= (expectedIds.indexOf(id) >= 2 && expectedIds.indexOf(id) < 12 ? 10 : 20), `${id} should expose a complete project`);
+    if (id === "change-password") {
+      assert.equal(visible.previewEnabled, true);
+      for (const file of ["README.md", "package.json", "index.html", "client/src/index.jsx", "server/app.js", "server/server.js", "server/password-change.js"]) {
+        assert.ok(visible.files.some(entry => entry.path === file), `${id}: missing ${file}`);
+      }
+      assert.equal(challenge.criteria.length, 6);
+      assert.ok(challenge.files.some(entry => entry.path === "tests/password-change.test.js"));
+    } else {
+      assert.ok(visible.files.length >= (expectedIds.slice(3, 13).includes(id) ? 10 : 20), `${id} should expose a complete project`);
+    }
     assert.ok(visible.files.some((file) => file.path.startsWith("client/src/")));
     assert.ok(visible.files.some((file) => file.path.startsWith("server/")));
     assert.ok(visible.files.every((file) => !file.path.startsWith("tests/")));
@@ -210,7 +220,7 @@ test("Batch A preserves grading identities and keeps test helpers out of learner
     ["first-item", "full-page", "next-page"],
     ["orders-success", "forwards-error", "no-false-success"],
   ];
-  for (const [index, id] of [...expectedIds.slice(0, 2), ...expectedIds.slice(12, 18)].entries()) {
+  for (const [index, id] of [...expectedIds.slice(1, 3), ...expectedIds.slice(13, 19)].entries()) {
     const challenge = await getChallenge(id);
     assert.deepEqual(challenge.criteria.map((criterion) => criterion.id), gradingIds[index]);
     assert.equal(challenge.requiresMongo, undefined, "Legacy challenge upgrades must not introduce a database runtime");

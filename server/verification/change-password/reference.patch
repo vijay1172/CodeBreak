@@ -1,0 +1,32 @@
+--- a/server/password-change.js
++++ b/server/password-change.js
+@@ -5 +5 @@
+-const CODE_LIFETIME = 60_000;
++const CODE_LIFETIME = 15_000;
+@@ -7 +7 @@
+-const ATTEMPT_LIMIT = 5;
++const ATTEMPT_LIMIT = 3;
+@@ -12 +12,2 @@
+-const strongPassword = value => usablePassword(value) && value.length >= 8;
++const strongPassword = value => usablePassword(value) && value.length >= 8
++  && /[a-z]/.test(value) && /[A-Z]/.test(value) && /[0-9]/.test(value) && /[^a-zA-Z0-9\s]/.test(value);
+@@ -85 +86,18 @@
+-  router.post('/update', (_req, res) => reject(res, 'Password change is unavailable'));
++  router.post('/update', async (req, res) => {
++    const { email, newPassword, verificationGrant } = req.body ?? {};
++    if (!strongPassword(newPassword) || typeof verificationGrant !== 'string' || !verificationGrant) return reject(res);
++    const user = await User.findOne({ email: normalizeEmail(email), 'change.grant': digest(verificationGrant) });
++    const change = user?.change;
++    if (!change || change.expiresAt <= now() || !(await bcrypt.compare(newPassword, change.pendingPasswordHash))) return reject(res);
++    const result = await User.updateOne({
++      _id: user.id,
++      'change.id': change.id,
++      'change.grant': change.grant,
++      'change.expiresAt': { $gt: now() },
++    }, {
++      $set: { passwordHash: change.pendingPasswordHash },
++      $unset: { change: '', lockedUntil: '' },
++    });
++    if (!result.matchedCount) return reject(res);
++    return res.json({ message: 'Password changed successfully' });
++  });
