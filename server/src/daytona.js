@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Daytona, CodeLanguage } from "@daytona/sdk";
 import { config } from "./config.js";
+import { createSandboxTerminalAccess } from "./sandbox-terminal.js";
 import { installSandboxMongo, sandboxMongoPath } from "./runtime-assets.js";
 import { runtimeInspectorSource } from "./runtime-inspector.js";
 
@@ -271,9 +272,11 @@ export async function syncSandboxFiles({ sandboxId, workspaceDirectory, files, p
 
 export async function runSandboxTests({ sessionId, sandboxId, workspaceDirectory, challenge, files }) {
   const sandbox = await daytona.get(sandboxId);
-  const submittedFiles = Object.entries(files).map(([filePath, content]) => ({
-    path: filePath,
-    content,
+  // A shell can change read-only project files too. Restore the server-owned
+  // test/config manifest before every official run; submit only allowed sources.
+  const submittedFiles = challenge.files.map((file) => ({
+    ...file,
+    content: challenge.editablePaths.includes(file.path) ? files[file.path] ?? file.content : file.content,
   }));
   await uploadFiles(sandbox, workspaceDirectory, submittedFiles);
   await verifyUploadedFiles(sandbox, workspaceDirectory, submittedFiles);
@@ -348,3 +351,7 @@ export async function deleteSandbox(sandboxId) {
   const sandbox = await daytona.get(sandboxId);
   await daytona.delete(sandbox, 60, true);
 }
+
+const terminalAccess = createSandboxTerminalAccess({ getSandbox: (id) => daytona.get(id) });
+export const openSandboxTerminal = terminalAccess.open;
+export const readSandboxEditableFiles = terminalAccess.readFiles;

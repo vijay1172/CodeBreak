@@ -6,10 +6,13 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { config } from "./config.js";
 import { createCoachRouter, coachErrorHandler } from "./coach-router.js";
+import { createTerminalManager, createTerminalRouter } from "./terminal-router.js";
 import { selectCoachGuidance } from "./gemini-coach.js";
 import { assertEditableFiles, getChallenge, listChallenges, publicChallenge } from "./challenges.js";
 import {
   deleteSandbox,
+  openSandboxTerminal,
+  readSandboxEditableFiles,
   getSandboxPreviewUrl,
   getSandboxRuntimeLogs,
   provisionSandbox,
@@ -54,6 +57,7 @@ const challengeReportSchema = z.object({
   details: z.string().trim().max(2_000).optional(),
 });
 
+const terminalManager = createTerminalManager({ openPty: openSandboxTerminal });
 const app = express();
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
@@ -118,6 +122,7 @@ function tooManyRequests(message) {
 const directTrafficLimiter = rateLimit({
   windowMs: 15 * 60_000,
   limit: 3_000,
+  skip: (req) => /^\/sessions\/[0-9a-f-]{36}\/terminal\/(input|resize)$/.test(req.path),
   standardHeaders: "draft-8",
   legacyHeaders: false,
   handler: tooManyRequests("Too many requests. Please slow down and try again shortly."),
@@ -198,16 +203,29 @@ function serializeSession(record) {
 }
 
 async function provisionSession(sessionId, challenge) {
+  let provisioned;
   try {
-    const provisioned = await provisionSandbox({ sessionId, challenge });
+    provisioned = await provisionSandbox({ sessionId, challenge });
     const current = await getSessionRecord(sessionId);
     if (["deleted", "deleting"].includes(current?.status)) {
       await deleteSandbox(provisioned.sandboxId);
       return;
     }
+    // The terminal and editor must start from the same saved attempt.
+    const persistedChanges = Object.fromEntries(Object.entries(current?.files || {}).filter(([path, content]) => challenge.files.find((file) => file.path === path)?.content !== content));
+    if (Object.keys(persistedChanges).length) {
+      await syncSandboxFiles({ ...provisioned, files: persistedChanges, previewMode: challenge.previewMode });
+    }
+    const latest = await getSessionRecord(sessionId);
+    if (!latest || ["deleted", "deleting"].includes(latest.status)) {
+      await deleteSandbox(provisioned.sandboxId);
+      return;
+    }
     await markSessionReady(sessionId, provisioned);
   } catch (error) {
-    await markSessionError(sessionId, safeError(error));
+    if (provisioned?.sandboxId) await deleteSandbox(provisioned.sandboxId).catch(() => {});
+    const current = await getSessionRecord(sessionId);
+    if (current && !["deleted", "deleting"].includes(current.status)) await markSessionError(sessionId, safeError(error));
   }
 }
 
@@ -215,6 +233,7 @@ async function destroySession(record) {
   if (record.status === "deleted" || record.status === "deleting") return;
   await markSessionDeleting(record._id);
   try {
+    await terminalManager.close(record._id);
     await deleteSandbox(record.sandboxId);
   } finally {
     await markSessionDeleted(record._id);
@@ -283,6 +302,16 @@ app.use("/api/sessions/:sessionId", async (req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
+
+app.use("/api/sessions/:sessionId/terminal", createTerminalRouter({
+  manager: terminalManager, getSessionRecord, touchSession,
+  readFiles: async (record) => {
+    const challenge = await getChallenge(record.challengeId);
+    if (!challenge) throw new Error("Challenge unavailable");
+    return readSandboxEditableFiles(record, challenge);
+  },
+  idleMinutes: config.sessionIdleMinutes, ttlMinutes: config.sessionTtlMinutes,
+}));
 
 app.use("/api/sessions/:sessionId/coach", createCoachRouter({
   getSessionRecord,
@@ -790,6 +819,7 @@ const server = app.listen(config.port, "0.0.0.0", () => {
 async function shutdown() {
   clearInterval(cleanupInterval);
   server.close();
+  await terminalManager.closeAll();
   await closeSessionStore();
 }
 

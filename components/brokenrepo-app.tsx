@@ -22,11 +22,12 @@ import {
 import { countConsoleLevel, ingestConsoleBatch, type BrowserConsoleEntry } from "@/lib/browser-console-logic";
 import { BrowserConsolePanel } from "./browser-console-panel";
 import { DebuggingCoachPanel } from "./debugging-coach-panel";
-import { DebuggingCoachDock } from "./debugging-coach-dock";
+import { TerminalPanel } from "./terminal-panel";
+import { WorkspaceMarkdown } from "./workspace-markdown";
 import { FileTree } from "./file-tree";
 import { LivePreviewPane } from "./live-preview-pane";
 import { RuntimeConsolePanel } from "./runtime-console-panel";
-import { SiteFooter, SiteHeader } from "./site-shell";
+import { SiteHeader } from "./site-shell";
 import { WorkspaceLayout } from "./workspace-layout";
 
 const CodeEditor = dynamic(() => import("./code-editor").then((module) => module.CodeEditor), {
@@ -34,7 +35,7 @@ const CodeEditor = dynamic(() => import("./code-editor").then((module) => module
   loading: () => <p className="editor-loading">Loading code editor…</p>,
 });
 
-type RightTab = "preview" | "console" | "logs" | "network" | "tests";
+type RightTab = "terminal" | "preview" | "console" | "logs" | "network" | "tests";
 const rightTabStorageKey = "brokenrepo-active-runtime-tab";
 
 function formatClock(elapsedMs: number) {
@@ -71,7 +72,7 @@ export function BrokenRepoApp({ challengeId }: { challengeId: string }) {
   const [closingPath, setClosingPath] = useState("");
   const [error, setError] = useState("");
   const [result, setResult] = useState<TestRunResult | null>(null);
-  const [activeRightTab, setActiveRightTab] = useState<RightTab>("logs");
+  const [activeRightTab, setActiveRightTab] = useState<RightTab>("terminal");
   const [hintCount, setHintCount] = useState(0);
   const [saving, setSaving] = useState(false);
   const [reported, setReported] = useState(false);
@@ -87,17 +88,17 @@ export function BrokenRepoApp({ challengeId }: { challengeId: string }) {
   const consoleErrors = countConsoleLevel(browserEntries, "error");
   const browserEntriesRef = useRef<BrowserConsoleEntry[]>([]);
   useEffect(() => { browserEntriesRef.current = browserEntries; }, [browserEntries]);
-  // Session isolation: a fresh sandbox session starts with an empty console.
-  useEffect(() => { setBrowserEntries([]); setBrowserTruncated(false); }, [sessionId]);
+
   const filesRef = useRef(files);
+  const dirtyFilesRef = useRef(dirtyFiles);
   const coachFiles = useMemo(() => challenge?.files.map(({ path }) => ({ path })) || [], [challenge]);
 
-  useEffect(() => { filesRef.current = files; }, [files]);
+  useEffect(() => { filesRef.current = files; dirtyFilesRef.current = dirtyFiles; }, [files, dirtyFiles]);
 
-  const [, tickStopwatch] = useState(0);
+  const [clockNow, setClockNow] = useState(0);
   useEffect(() => {
     if (!stopwatch?.running) return;
-    const interval = setInterval(() => tickStopwatch((n) => n + 1), 500);
+    const interval = setInterval(() => setClockNow(Date.now()), 500);
     return () => clearInterval(interval);
   }, [stopwatch?.running]);
 
@@ -164,18 +165,21 @@ export function BrokenRepoApp({ challengeId }: { challengeId: string }) {
       id = created.sessionId;
       if (disposed) { await deleteSession(id); return; }
       setSessionId(id);
+      setBrowserEntries([]);
+      setBrowserTruncated(false);
+      setClockNow(Date.now());
       setChallenge(created.challenge);
       const savedTab = window.localStorage.getItem(rightTabStorageKey) as RightTab | null;
-      const savedTabAllowed = savedTab && ["console", "logs", "network", "tests"].includes(savedTab);
-      const defaultTab: RightTab = created.challenge.runtimeKind === "frontend" && created.challenge.previewEnabled ? "preview" : "logs";
+      const savedTabAllowed = savedTab && ["terminal", "console", "logs", "network", "tests"].includes(savedTab);
+      const defaultTab: RightTab = "terminal";
       setActiveRightTab(savedTab && (savedTab === "preview" ? created.challenge.previewEnabled : savedTabAllowed) ? savedTab : defaultTab);
       setStopwatch(created.stopwatch ? { ...created.stopwatch, at: Date.now() } : null);
       const next = Object.fromEntries(created.challenge.files.map((file) => [file.path, file.content]));
       setFiles(next);
       setStarter({ ...next, ...Object.fromEntries(created.starterFiles.map((file) => [file.path, file.content])) });
       const defaultPath = created.challenge.files.find((file) => file.editable)?.path || "";
-      setActive(defaultPath);
-      setOpenTabs(defaultPath ? [defaultPath] : []);
+      setActive("__brief__");
+      setOpenTabs(["__brief__", ...(defaultPath ? [defaultPath] : [])]);
       setDirtyFiles(new Set());
       timer = setTimeout(poll, 500);
     }).catch((reason) => {
@@ -291,6 +295,7 @@ export function BrokenRepoApp({ challengeId }: { challengeId: string }) {
   const current = challenge?.files.find((file) => file.path === active);
   const hints = challenge ? Object.values(challenge.hints) : [];
   const rightTabs: { id: RightTab; label: string; icon: typeof Monitor }[] = [
+    { id: "terminal", label: "Terminal", icon: SquareTerminal },
     ...(challenge?.previewEnabled ? [{ id: "preview" as const, label: "Preview", icon: Monitor }] : []),
     { id: "console", label: "Console", icon: SquareTerminal },
     { id: "logs", label: "Runtime Logs", icon: ScrollText },
@@ -298,20 +303,20 @@ export function BrokenRepoApp({ challengeId }: { challengeId: string }) {
     { id: "tests", label: "Tests", icon: ListChecks },
   ];
 
+  const problemDocument = <section className="challenge-context ide-problem-document" aria-label="Challenge brief"><div className="challenge-context-copy"><span className="level">{challenge?.difficulty}</span><div><h2>The bug report</h2><p>{challenge?.problemStatement || "Loading the brief…"}</p></div></div><details open><summary>Criteria, hints, and report</summary><div className="challenge-context-details"><div><h3>Success criteria</h3><ul className="criteria">{challenge?.criteria.map((criterion) => { const test = result?.tests.find((item) => item.id === criterion.id); return <li key={criterion.id}>{test?.status === "passed" ? <CheckCircle2 className="success-text"/> : <Circle/>}<span>{criterion.title}</span></li>; })}</ul></div><div><h3>Need a clue?</h3><p>Three hints, one at a time.</p>{hints.slice(0, hintCount).map((hint, index) => <p className="hint" key={hint}><strong>Hint {index + 1}</strong><br/>{hint}</p>)}<button className="button secondary small" disabled={!challenge || hintCount >= 3} onClick={() => setHintCount((value) => value + 1)}>{hintCount >= 3 ? "All hints revealed" : `Reveal hint ${hintCount + 1}`}</button><button className="report-button" disabled={reported || reporting || !sessionId} onClick={report}>{reported ? "Report received" : reporting ? "Sending…" : "Report a challenge problem"}</button></div></div></details></section>;
+
   const editorPanel = <section className="workspace" aria-label="Code workspace">
-    <div className="editor-toolbar tab-toolbar"><div className="tab-strip" aria-label="Open files">{openTabs.map((path) => { const name = path.split("/").pop(); const isDirty = dirtyFiles.has(path); return <div key={path} className={`editor-tab${path === active ? " active" : ""}`}><button className="tab-name" onClick={() => setActive(path)} title={path}><FileCode2 size={13} aria-hidden="true"/><span>{name}{isDirty ? " •" : ""}</span></button><button className="tab-close" aria-label={`Close ${name}${isDirty ? " (unsaved changes)" : ""}`} onClick={() => isDirty ? setClosingPath(path) : closeTab(path)}>×</button></div>; })}</div><div className="tab-toolbar-end"><label className="tab-file-picker"><span className="sr-only">Choose project file</span><select value={active} onChange={(event) => openFile(event.target.value)}>{challenge?.files.map((file) => <option key={file.path}>{file.path}</option>)}</select></label><span>{dirtyFiles.size ? `${dirtyFiles.size} unsaved ${dirtyFiles.size === 1 ? "change" : "changes"}` : current?.editable ? "Saved" : "Read only"}</span></div></div>
+    <div className="editor-toolbar tab-toolbar"><div className="tab-strip" aria-label="Open files">{openTabs.map((path) => { const name = path === "__brief__" ? "Problem.md" : path.split("/").pop(); const isDirty = dirtyFiles.has(path); return <div key={path} className={`editor-tab${path === active ? " active" : ""}`}><button className="tab-name" onClick={() => setActive(path)} title={path}><FileCode2 size={13} aria-hidden="true"/><span>{name}{isDirty ? " •" : ""}</span></button><button className="tab-close" aria-label={`Close ${name}${isDirty ? " (unsaved changes)" : ""}`} onClick={() => isDirty ? setClosingPath(path) : closeTab(path)}>×</button></div>; })}</div><div className="tab-toolbar-end"><label className="tab-file-picker"><span className="sr-only">Choose project file</span><select value={active} onChange={(event) => openFile(event.target.value)}><option value="__brief__">Problem.md</option>{challenge?.files.map((file) => <option key={file.path}>{file.path}</option>)}</select></label><span>{dirtyFiles.size ? `${dirtyFiles.size} unsaved ${dirtyFiles.size === 1 ? "change" : "changes"}` : current?.editable ? "Saved" : "Read only"}</span></div></div>
     {closingPath && <div className="reset-confirm" role="group" aria-label="Confirm close file"><p>“{closingPath.split("/").pop()}” has unsaved changes. Close it without saving?</p><button className="button small" onClick={() => closeTab(closingPath)}>Close without saving</button><button className="text-button" onClick={() => setClosingPath("")}>Keep editing</button></div>}
-    {provisionPanel || (challenge && openTabs.length === 0 ? <div className="editor-loading">Select a file from the project tree to begin.</div> : challenge ? <CodeEditor path={active} syncKey={resetEpoch} value={files[active] || ""} editable={Boolean(current?.editable) && status !== "running"} onChange={(value) => { setFiles((previous) => ({ ...previous, [active]: value })); setDirtyFiles((previous) => new Set(previous).add(active)); setResult(null); }}/> : <div className="editor-loading">Your project files will appear here.</div>)}
-    <div className="lab-actions"><button className={"button secondary small" + (resetArmed ? " reset-armed" : "")} disabled={!challenge || status === "running" || saving} title={resetArmed ? "Click again to replace your edits" : ""} onClick={() => resetArmed ? confirmReset() : setResetArmed(true)}><RotateCcw size={15}/>{resetArmed ? "Confirm reset" : "Reset code"}</button><div className="stopwatch" role="timer" aria-label="Solve stopwatch"><span className="stopwatch-time">{formatClock(stopwatch ? stopwatch.elapsedMs + (stopwatch.running ? Date.now() - stopwatch.at : 0) : 0)}</span>{stopwatch?.running ? <button className="stopwatch-button" onClick={() => stopwatchAction("pause")}>Pause</button> : <button className="stopwatch-button" onClick={() => stopwatchAction("start")}>Start</button>}<button className="stopwatch-button" onClick={() => stopwatchAction("reset")}>Reset</button></div><button className="button secondary small" disabled={!sessionId || saving || status !== "ready"} onClick={save}><Save size={15}/>{saving ? challenge?.previewEnabled ? "Saving & rebuilding…" : "Saving…" : "Save code"}</button><button className="button small" disabled={status !== "ready" || saving} onClick={run}><Play size={15}/>{status === "running" ? "Running…" : "Run tests"}</button></div>
+    {provisionPanel || (challenge && openTabs.length === 0 ? <div className="editor-loading">Select a file from the project tree to begin.</div> : challenge && active === "__brief__" ? problemDocument : challenge && !current?.editable && /\.md$/i.test(active) ? <WorkspaceMarkdown content={files[active] || ""}/> : challenge ? <CodeEditor path={active} syncKey={resetEpoch} value={files[active] || ""} editable={Boolean(current?.editable) && status !== "running"} onChange={(value) => { setFiles((previous) => ({ ...previous, [active]: value })); setDirtyFiles((previous) => new Set(previous).add(active)); setResult(null); }}/> : <div className="editor-loading">Your project files will appear here.</div>)}
+    <div className="lab-actions"><button className={"button secondary small" + (resetArmed ? " reset-armed" : "")} disabled={!challenge || status === "running" || saving} title={resetArmed ? "Click again to replace your edits" : ""} onClick={() => resetArmed ? confirmReset() : setResetArmed(true)}><RotateCcw size={15}/>{resetArmed ? "Confirm reset" : "Reset code"}</button><div className="stopwatch" role="timer" aria-label="Solve stopwatch"><span className="stopwatch-time">{formatClock(stopwatch ? stopwatch.elapsedMs + (stopwatch.running ? Math.max(0, clockNow - stopwatch.at) : 0) : 0)}</span>{stopwatch?.running ? <button className="stopwatch-button" onClick={() => stopwatchAction("pause")}>Pause</button> : <button className="stopwatch-button" onClick={() => stopwatchAction("start")}>Start</button>}<button className="stopwatch-button" onClick={() => stopwatchAction("reset")}>Reset</button></div><button className="button secondary small" disabled={!sessionId || saving || status !== "ready"} onClick={save}><Save size={15}/>{saving ? challenge?.previewEnabled ? "Saving & rebuilding…" : "Saving…" : "Save code"}</button><button className="button small" disabled={status !== "ready" || saving} onClick={run}><Play size={15}/>{status === "running" ? "Running…" : "Run tests"}</button></div>
   </section>;
 
-  const rightPanel = <DebuggingCoachDock
-    coach={<DebuggingCoachPanel key={sessionId || challengeId} sessionId={sessionId} status={status} workspaceFiles={coachFiles} dirtyFiles={dirtyFiles} saving={saving}/>}
-    tabs={<div className="right-panel-tabs" role="tablist" aria-label="Preview, console, runtime logs, network, and tests">{rightTabs.map(({ id, label, icon: Icon }, index) => <button key={id} id={`right-${id}-tab`} role="tab" aria-selected={activeRightTab === id} aria-controls={`right-${id}-panel`} tabIndex={activeRightTab === id ? 0 : -1} onClick={() => chooseRightTab(id)} onKeyDown={(event) => { if (!event.key.startsWith("Arrow")) return; event.preventDefault(); const offset = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1; const next = rightTabs[(index + offset + rightTabs.length) % rightTabs.length].id; chooseRightTab(next); document.getElementById(`right-${next}-tab`)?.focus(); }}><Icon size={14}/>{label}{id === "console" && consoleErrors > 0 && <span className="tab-error-badge">{consoleErrors > 99 ? "99+" : consoleErrors}</span>}{id === "tests" && result && <span className={`tab-result-dot ${result.allPassed ? "passed" : "failed"}`}><span className="sr-only">{result.allPassed ? "passed" : "failed"}</span></span>}</button>)}</div>}
-  ><div className="right-panel-content">{challenge?.previewEnabled && <div id="right-preview-panel" role="tabpanel" aria-labelledby="right-preview-tab" hidden={activeRightTab !== "preview"}><LivePreviewPane sessionId={sessionId} challengeId={challengeId} status={status} refreshVersion={previewVersion} onConsoleBatch={(batch) => { const result = ingestConsoleBatch(browserEntriesRef.current, batch, sessionId); setBrowserEntries(result.entries); setBrowserTruncated(result.truncated); }}/></div>}<div id="right-console-panel" role="tabpanel" aria-labelledby="right-console-tab" hidden={activeRightTab !== "console"}><BrowserConsolePanel entries={browserEntries} truncated={browserTruncated} onClear={() => { setBrowserEntries([]); setBrowserTruncated(false); }}/></div><div id="right-runtime-logs-panel" role="tabpanel" aria-labelledby="right-logs-tab" hidden={activeRightTab !== "logs"}><RuntimeConsolePanel sessionId={sessionId} status={status} view="logs"/></div><div id="right-network-panel" role="tabpanel" aria-labelledby="right-network-tab" hidden={activeRightTab !== "network"}><RuntimeConsolePanel sessionId={sessionId} status={status} view="network"/></div><div id="right-tests-panel" role="tabpanel" aria-labelledby="right-tests-tab" hidden={activeRightTab !== "tests"}><TestsPanel status={status} result={result} challenge={challenge}/></div></div></DebuggingCoachDock>;
+  const bottomPanel = <><div className="right-panel-tabs" role="tablist" aria-label="Terminal, preview, console, runtime logs, network, and tests">{rightTabs.map(({ id, label, icon: Icon }, index) => <button key={id} id={`right-${id}-tab`} role="tab" aria-selected={activeRightTab === id} aria-controls={`right-${id}-panel`} tabIndex={activeRightTab === id ? 0 : -1} onClick={() => chooseRightTab(id)} onKeyDown={(event) => { if (!event.key.startsWith("Arrow")) return; event.preventDefault(); const offset = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : -1; const next = rightTabs[(index + offset + rightTabs.length) % rightTabs.length].id; chooseRightTab(next); document.getElementById(`right-${next}-tab`)?.focus(); }}><Icon size={14}/>{label}{id === "console" && consoleErrors > 0 && <span className="tab-error-badge">{consoleErrors > 99 ? "99+" : consoleErrors}</span>}{id === "tests" && result && <span className={`tab-result-dot ${result.allPassed ? "passed" : "failed"}`}><span className="sr-only">{result.allPassed ? "passed" : "failed"}</span></span>}</button>)}</div><div className="right-panel-content"><div id="right-terminal-panel" role="tabpanel" aria-labelledby="right-terminal-tab" hidden={activeRightTab !== "terminal"}><TerminalPanel key={sessionId || challengeId} sessionId={sessionId} status={status} visible={activeRightTab === "terminal"} dirty={dirtyFiles.size > 0} onPullFiles={(pulled) => { if (dirtyFilesRef.current.size) { toast.error("Editor changes appeared while syncing. Save them before pulling terminal edits."); return; } const allowed = new Set(challenge?.files.filter((file) => file.editable).map((file) => file.path)); const next = Object.fromEntries(Object.entries(pulled).filter(([path, value]) => allowed.has(path) && typeof value === "string")); setFiles((previous) => ({ ...previous, ...next })); setDirtyFiles(new Set(Object.keys(next).filter((path) => filesRef.current[path] !== next[path]))); setResetEpoch((epoch) => epoch + 1); setResult(null); toast.success("Terminal edits loaded. Save code to keep them in your progress."); }}/></div>{challenge?.previewEnabled && <div id="right-preview-panel" role="tabpanel" aria-labelledby="right-preview-tab" hidden={activeRightTab !== "preview"}><LivePreviewPane sessionId={sessionId} challengeId={challengeId} status={status} refreshVersion={previewVersion} onConsoleBatch={(batch) => { const result = ingestConsoleBatch(browserEntriesRef.current, batch, sessionId); setBrowserEntries(result.entries); setBrowserTruncated(result.truncated); }}/></div>}<div id="right-console-panel" role="tabpanel" aria-labelledby="right-console-tab" hidden={activeRightTab !== "console"}><BrowserConsolePanel entries={browserEntries} truncated={browserTruncated} onClear={() => { setBrowserEntries([]); setBrowserTruncated(false); }}/></div><div id="right-logs-panel" role="tabpanel" aria-labelledby="right-logs-tab" hidden={activeRightTab !== "logs"}><RuntimeConsolePanel sessionId={sessionId} status={status} view="logs"/></div><div id="right-network-panel" role="tabpanel" aria-labelledby="right-network-tab" hidden={activeRightTab !== "network"}><RuntimeConsolePanel sessionId={sessionId} status={status} view="network"/></div><div id="right-tests-panel" role="tabpanel" aria-labelledby="right-tests-tab" hidden={activeRightTab !== "tests"}><TestsPanel status={status} result={result} challenge={challenge}/></div></div></>;
+  const coachPanel = <DebuggingCoachPanel key={sessionId || challengeId} sessionId={sessionId} status={status} workspaceFiles={coachFiles} dirtyFiles={dirtyFiles} saving={saving}/>;
 
-  return <><SiteHeader/><main id="main-content" tabIndex={-1} className="lab"><div className="lab-heading"><div><Link className="underlined" href="/challenges">All challenges</Link><h1>{challenge?.title || "Opening your challenge…"}</h1></div><span className={`lab-status ${status}`} role="status">{status === "ready" ? "Sandbox ready" : status === "provisioning" ? "Preparing sandbox…" : status === "running" ? "Running your code…" : "Session unavailable"}</span></div>{error && <div className="error-message" role="alert"><p>{error}</p><div className="hero-actions"><Link className="underlined" href="/login">Log in</Link><button className="button small" onClick={() => { setError(""); setStatus("provisioning"); setProvisionElapsed(0); setResult(null); setRetry((value) => value + 1); }}>Restart session</button></div></div>}
-    <section className="challenge-context" aria-label="Challenge brief"><div className="challenge-context-copy"><span className="level">{challenge?.difficulty}</span><div><h2>The bug report</h2><p>{challenge?.problemStatement || "Loading the brief…"}</p></div></div><details><summary>Criteria, hints, and report</summary><div className="challenge-context-details"><div><h3>Success criteria</h3><ul className="criteria">{challenge?.criteria.map((criterion) => { const test = result?.tests.find((item) => item.id === criterion.id); return <li key={criterion.id}>{test?.status === "passed" ? <CheckCircle2 className="success-text"/> : <Circle/>}<span>{criterion.title}</span></li>; })}</ul></div><div><h3>Need a clue?</h3><p>Three hints, one at a time.</p>{hints.slice(0, hintCount).map((hint, index) => <p className="hint" key={hint}><strong>Hint {index + 1}</strong><br/>{hint}</p>)}<button className="button secondary small" disabled={!challenge || hintCount >= 3} onClick={() => setHintCount((value) => value + 1)}>{hintCount >= 3 ? "All hints revealed" : `Reveal hint ${hintCount + 1}`}</button><button className="report-button" disabled={reported || reporting || !sessionId} onClick={report}>{reported ? "Report received" : reporting ? "Sending…" : "Report a challenge problem"}</button></div></div></details></section>
-    <WorkspaceLayout sidebar={challenge && <FileTree files={challenge.files} active={active} onSelect={openFile}/>} editor={editorPanel} rightPanel={rightPanel}/>
-  </main><SiteFooter/></>;
+  return <><SiteHeader/><main id="main-content" tabIndex={-1} className="lab ide-lab"><div className="lab-heading"><div><Link className="underlined" href="/challenges">All challenges</Link><h1>{challenge?.title || "Opening your challenge…"}</h1></div><span className={`lab-status ${status}`} role="status">{status === "ready" ? "Sandbox ready" : status === "provisioning" ? "Preparing sandbox…" : status === "running" ? "Running your code…" : "Session unavailable"}</span></div>{error && <div className="error-message" role="alert"><p>{error}</p><div className="hero-actions"><Link className="underlined" href="/login">Log in</Link><button className="button small" onClick={() => { setError(""); setStatus("provisioning"); setProvisionElapsed(0); setResult(null); setRetry((value) => value + 1); }}>Restart session</button></div></div>}
+
+    <WorkspaceLayout title={challenge?.title || "Loading project…"} sidebar={<><button className={`ide-overview-link${active === "__brief__" ? " active" : ""}`} onClick={() => openFile("__brief__")}><FileCode2 size={14}/>Problem.md</button>{challenge && <FileTree files={challenge.files} active={active} onSelect={openFile}/>}</>} changes={<div className="ide-changed-files">{dirtyFiles.size ? [...dirtyFiles].map((path) => <button key={path} onClick={() => openFile(path)}><FileCode2 size={13}/><span>{path}</span><span>M</span></button>) : <p>No unsaved changes</p>}</div>} editor={editorPanel} bottomPanel={bottomPanel} rightPanel={coachPanel}/>
+  </main></>;
 }

@@ -19,10 +19,11 @@ function allowClient(key: string, limit: number, windowMs: number) {
 async function proxy(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   const clientIp = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!allowClient(`all:${clientIp}`, 400, 900_000)) {
+  const route = path.join("/");
+  const terminalInput = /^sessions\/[0-9a-f-]{36}\/terminal\/(input|resize)$/.test(route);
+  if (!allowClient(`${terminalInput ? "terminal" : "all"}:${clientIp}`, terminalInput ? 12000 : 400, 900_000)) {
     return NextResponse.json({ error: "Too many requests. Please slow down and try again shortly." }, { status: 429 });
   }
-  const route = path.join("/");
   if (request.method === "POST" && (route === "auth/login" || route === "auth/signup") && !allowClient(`auth:${clientIp}`, 30, 900_000)) {
     return NextResponse.json({ error: "Too many attempts. Please wait 15 minutes and try again." }, { status: 429 });
   }
